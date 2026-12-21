@@ -164,6 +164,6 @@ final class RootwalkCoreTests: XCTestCase {
 
     func testStoryAdvancesPerCrack() {
         XCTAssertEqual(intercept(forCracked: 1).from, "OPS-7, night shift")
-        XCTAssertEqual(intercept(forCracked: 8).from, "OPS-7, night shift")
+        XCTAssertEqual(intercept(forCracked: 29).from, "OPS-7, night shift")
     }
 }

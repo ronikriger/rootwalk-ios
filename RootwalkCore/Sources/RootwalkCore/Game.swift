@@ -34,8 +34,22 @@ public struct VaultState: Codable, Equatable, Sendable {
     public var probed: [Int: Int] = [:]
     public var notes: [Int: NoteMark] = [:]
     public var status: VaultStatus = .open
+    /// True when a guard gave away a slot for free.
+    public var guardProbe = false
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey { case guesses, sniffed, probed, notes, status, guardProbe }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guesses = try c.decodeIfPresent([[Int]].self, forKey: .guesses) ?? []
+        sniffed = try c.decodeIfPresent([Int].self, forKey: .sniffed) ?? []
+        probed = try c.decodeIfPresent([Int: Int].self, forKey: .probed) ?? [:]
+        notes = try c.decodeIfPresent([Int: NoteMark].self, forKey: .notes) ?? [:]
+        status = try c.decodeIfPresent(VaultStatus.self, forKey: .status) ?? .open
+        guardProbe = try c.decodeIfPresent(Bool.self, forKey: .guardProbe) ?? false
+    }
 
     public var nextGuessCost: Int { Rules.firstGuessMB + guesses.count }
     public var triesLeft: Int { Rules.maxGuesses - guesses.count }
@@ -57,9 +71,10 @@ public struct VaultState: Codable, Equatable, Sendable {
         notes[digit] = NoteMark.next(after: notes[digit])
     }
 
-    // These apply a move without any cost. DayRecord charges bandwidth first.
+    // These apply a move without any cost. DayRecord charges bandwidth first;
+    // training and archive vaults use them directly.
 
-    mutating func applyGuess(_ guess: [Int], code: [Int]) throws -> Feedback {
+    public mutating func applyGuess(_ guess: [Int], code: [Int]) throws -> Feedback {
         guard status == .open else { throw GameError.closed }
         guard isValidGuess(guess) else { throw GameError.invalidGuess }
         guesses.append(guess)
@@ -72,7 +87,7 @@ public struct VaultState: Codable, Equatable, Sendable {
         (0...9).filter { !code.contains($0) && !sniffed.contains($0) }
     }
 
-    mutating func applySniff<R: UnitRandom>(code: [Int], rng: inout R) throws -> Int {
+    public mutating func applySniff<R: UnitRandom>(code: [Int], rng: inout R) throws -> Int {
         guard status == .open else { throw GameError.closed }
         let pool = sniffPool(code: code)
         guard !pool.isEmpty else { throw GameError.nothingLeft }
@@ -82,7 +97,7 @@ public struct VaultState: Codable, Equatable, Sendable {
         return digit
     }
 
-    mutating func applyProbe(slot: Int, code: [Int]) throws -> Int {
+    public mutating func applyProbe(slot: Int, code: [Int]) throws -> Int {
         guard status == .open else { throw GameError.closed }
         guard (0..<Rules.codeLength).contains(slot), probed[slot] == nil else { throw GameError.nothingLeft }
         probed[slot] = code[slot]
@@ -98,7 +113,33 @@ public struct DayRecord: Codable, Equatable, Sendable {
 
     public init() {}
 
+    private enum CodingKeys: String, CodingKey { case steps, spent, vault }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        steps = try c.decodeIfPresent(Int.self, forKey: .steps) ?? 0
+        spent = try c.decodeIfPresent(Int.self, forKey: .spent) ?? 0
+        vault = try c.decodeIfPresent(VaultState.self, forKey: .vault) ?? VaultState()
+    }
+
     public var bandwidth: Int { Rules.starterMB + steps / Rules.stepsPerMB - spent }
+
+    /// Pays for one message to a guard.
+    public mutating func chargeGuardMessage() throws {
+        try charge(Rules.guardMessageMB)
+    }
+
+    /// A guard who lets you in reveals one unprobed slot of today's vault,
+    /// for free. Returns the slot, or nil if the vault is closed or fully probed.
+    public mutating func grantGuardProbe<R: UnitRandom>(code: [Int], rng: inout R) -> Int? {
+        guard vault.status == .open else { return nil }
+        let open = (0..<Rules.codeLength).filter { vault.probed[$0] == nil }
+        guard !open.isEmpty else { return nil }
+        let slot = open[min(open.count - 1, Int(rng.nextUnit() * Double(open.count)))]
+        vault.probed[slot] = code[slot]
+        vault.guardProbe = true
+        return slot
+    }
 
     /// Steps only go up within a day.
     public mutating func syncSteps(_ count: Int) {
@@ -168,6 +209,12 @@ public struct Profile: Codable, Equatable, Sendable {
     public var days: [DayKey: DayRecord] = [:]
     /// Test control: play as if it were this many days later.
     public var dayOffset = 0
+    /// Past daily vaults replayed from the archive (Rootwalk Plus).
+    public var archive: [DayKey: VaultState] = [:]
+    /// Guard missions by day.
+    public var guardDays: [DayKey: GuardDay] = [:]
+    /// Guards talked past, ever.
+    public var guardWins = 0
 
     public init() {}
 
@@ -192,18 +239,76 @@ public struct Profile: Codable, Equatable, Sendable {
     }
 
     // Stored with string keys so the file stays readable.
-    private enum CodingKeys: String, CodingKey { case days, dayOffset }
+    private enum CodingKeys: String, CodingKey { case days, dayOffset, archive, guardDays, guardWins }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let raw = try c.decodeIfPresent([String: DayRecord].self, forKey: .days) ?? [:]
-        days = Dictionary(uniqueKeysWithValues: raw.compactMap { k, v in DayKey(k).map { ($0, v) } })
+        days = Profile.byDay(try c.decodeIfPresent([String: DayRecord].self, forKey: .days))
         dayOffset = try c.decodeIfPresent(Int.self, forKey: .dayOffset) ?? 0
+        archive = Profile.byDay(try c.decodeIfPresent([String: VaultState].self, forKey: .archive))
+        guardDays = Profile.byDay(try c.decodeIfPresent([String: GuardDay].self, forKey: .guardDays))
+        guardWins = try c.decodeIfPresent(Int.self, forKey: .guardWins) ?? 0
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(Dictionary(uniqueKeysWithValues: days.map { ($0.key.id, $0.value) }), forKey: .days)
+        try c.encode(Profile.byID(days), forKey: .days)
         try c.encode(dayOffset, forKey: .dayOffset)
+        try c.encode(Profile.byID(archive), forKey: .archive)
+        try c.encode(Profile.byID(guardDays), forKey: .guardDays)
+        try c.encode(guardWins, forKey: .guardWins)
+    }
+
+    private static func byDay<V>(_ raw: [String: V]?) -> [DayKey: V] {
+        Dictionary(uniqueKeysWithValues: (raw ?? [:]).compactMap { k, v in DayKey(k).map { ($0, v) } })
+    }
+
+    private static func byID<V>(_ map: [DayKey: V]) -> [String: V] {
+        Dictionary(uniqueKeysWithValues: map.map { ($0.key.id, $0.value) })
+    }
+
+    // MARK: Archive
+
+    /// Past daily vaults, newest first: from yesterday back to vault #1.
+    public func archiveDays(before today: DayKey) -> [DayKey] {
+        var out: [DayKey] = []
+        var day = today.adding(days: -1)
+        while day >= DayKey.epoch {
+            out.append(day)
+            day = day.adding(days: -1)
+        }
+        return out
+    }
+
+    // MARK: Guard missions
+
+    public func guardDay(for day: DayKey) -> GuardDay { guardDays[day] ?? GuardDay() }
+
+    public func canStartGuardMission(on day: DayKey, plus: Bool) -> Bool {
+        plus || guardDay(for: day).started < Rules.freeGuardMissionsPerDay
+    }
+
+    /// Records one exchange with today's guard. Returns the mission's status
+    /// afterwards, or nil if there is no open mission.
+    @discardableResult
+    public mutating func recordGuardTurn(on day: DayKey, message: String, reply: String, trustChange: Int) -> VaultStatus? {
+        var g = guardDay(for: day)
+        guard var mission = g.current, mission.status == .open else { return nil }
+        mission.record(message: message, reply: reply, trustChange: trustChange)
+        if mission.status == .won { guardWins += 1 }
+        g.current = mission
+        guardDays[day] = g
+        return mission.status
+    }
+
+    /// Starts a new mission with the next guard of the day.
+    @discardableResult
+    public mutating func startGuardMission(on day: DayKey) -> GuardMission {
+        var g = guardDay(for: day)
+        let mission = GuardMission(personaIndex: guardPersonaIndex(for: day, attempt: g.started))
+        g.started += 1
+        g.current = mission
+        guardDays[day] = g
+        return mission
     }
 }

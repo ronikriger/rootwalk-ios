@@ -14,6 +14,15 @@ public enum Rules {
     public static let codeLength = 4
     /// Steps at which the roots in the scene are fully grown.
     public static let rootGoalSteps = 6000
+
+    // Guard missions
+    public static let guardStartTrust = 3
+    public static let guardWinTrust = 10
+    public static let guardMaxTurns = 6
+    /// Each message to a guard costs this much bandwidth.
+    public static let guardMessageMB = 3
+    /// Guard missions a day without Rootwalk Plus.
+    public static let freeGuardMissionsPerDay = 1
 }
 
 /// Feedback for one guess: right digit in the right slot (locked),
