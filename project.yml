@@ -61,6 +61,8 @@ targets:
     platform: iOS
     sources:
       - AppTests
+      - path: Rootwalk.storekit
+        buildPhase: resources
     dependencies:
       - target: Rootwalk
       - package: RootwalkCore

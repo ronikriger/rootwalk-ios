@@ -28,6 +28,11 @@ final class HealthSteps {
         if !HKHealthStore.isHealthDataAvailable() { status = .unavailable }
     }
 
+    #if DEBUG
+    /// For screenshots: a fixed status that never asks Health anything.
+    init(preview status: Status) { self.status = status }
+    #endif
+
     /// On later launches: reads steps if the player has already answered the
     /// Health question, and never brings the question up by itself.
     func resume() async {

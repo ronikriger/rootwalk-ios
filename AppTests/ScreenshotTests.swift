@@ -1,4 +1,5 @@
 import RootwalkCore
+import StoreKitTest
 import SwiftUI
 import XCTest
 @testable import Rootwalk
@@ -28,6 +29,15 @@ final class ScreenshotTests: XCTestCase {
 
     private func makeStore(day: DayKey? = nil, brain: ScriptedBrain? = nil) -> GameStore {
         let day = day ?? self.day
+        // Four cracked vaults before today, for a streak and a story so far.
+        for back in stride(from: -4, through: -1, by: 1) {
+            let earlier = day.adding(days: back)
+            let store = GameStore(fileURL: url, brain: ScriptedBrain(), clock: { earlier })
+            store.syncHealthSteps(5200)
+            playTwoGuesses(store)
+            type(store, store.code)
+            store.runGuess()
+        }
         return GameStore(fileURL: url, brain: brain ?? ScriptedBrain(), clock: { day })
     }
 
@@ -43,7 +53,7 @@ final class ScreenshotTests: XCTestCase {
         type(store, [c[0], c[1], out[2], out[3]]); store.runGuess()
     }
 
-    private func shoot<V: View>(_ name: String, _ view: V, store: GameStore, height: CGFloat? = nil) async throws {
+    private func shoot<V: View>(_ name: String, _ view: V, store: GameStore, plus: PlusStore = PlusStore(), height: CGFloat? = nil) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         var size = scene.screen.bounds.size
@@ -52,10 +62,10 @@ final class ScreenshotTests: XCTestCase {
         window.overrideUserInterfaceStyle = .dark
         window.rootViewController = UIHostingController(rootView: view
             .environment(store)
-            .environment(HealthSteps())
+            .environment(HealthSteps(preview: .ready))
             .environment(GameCenter())
             .environment(Reminders())
-            .environment(PlusStore())
+            .environment(plus)
             .preferredColorScheme(.dark))
         window.isHidden = false
         window.layoutIfNeeded()
@@ -85,12 +95,24 @@ final class ScreenshotTests: XCTestCase {
         try await shoot("4-story", NavigationStack { StoryList() }, store: store)
         try await shoot("achievements", NavigationStack { AchievementsList() }, store: store)
         try await shoot("settings", SettingsView(), store: store)
-        try await shoot("plus", PaywallView(), store: store)
         store.setMode(.archive)
         try await shoot("archive-locked", ScrollView { BreachView().padding(16) }.background(Theme.bg), store: store)
         store.hasPlus = true
         try await shoot("archive", ScrollView { BreachView().padding(16) }.background(Theme.bg), store: store)
-        try await shoot("onboarding", OnboardingView {}, store: store)
+        for page in 0...2 {
+            try await shoot("onboarding-\(page + 1)", OnboardingView(startPage: page) {}, store: store)
+        }
+    }
+
+    /// The paywall with a price, for the subscription's review screenshot.
+    func testPaywall() async throws {
+        let session = try SKTestSession(configurationFileNamed: "Rootwalk")
+        session.resetToDefaultState()
+        session.clearTransactions()
+        let plus = PlusStore()
+        await plus.load()
+        XCTAssertNotNil(plus.product)
+        try await shoot("plus", PaywallView(), store: makeStore(), plus: plus)
     }
 
     func testGuardScreen() async throws {

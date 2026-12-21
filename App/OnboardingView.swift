@@ -8,7 +8,12 @@ struct OnboardingView: View {
     @Environment(Reminders.self) private var reminders
     var onDone: () -> Void
 
-    @State private var page = 0
+    @State private var page: Int
+
+    init(startPage: Int = 0, onDone: @escaping () -> Void) {
+        _page = State(initialValue: startPage)
+        self.onDone = onDone
+    }
 
     var body: some View {
         VStack(spacing: 0) {

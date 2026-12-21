@@ -76,6 +76,7 @@ struct GuardChatView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .tint(Theme.root)
     }
 
     private func trustBar(_ mission: GuardMission) -> some View {

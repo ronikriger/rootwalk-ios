@@ -17,75 +17,78 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    switch health.status {
-                    case .ready:
-                        Label("Reading your steps", systemImage: "heart.fill").foregroundStyle(Theme.root)
-                        Text("If steps stay at 0, open the Health app, then Sharing, Apps, Rootwalk, and turn on Steps.")
-                            .font(.footnote).foregroundStyle(Theme.muted)
-                    case .notAsked, .failed:
-                        Button("Connect Apple Health") { Task { await health.start() } }
-                    case .unavailable:
-                        Text("Apple Health isn't available on this device.").foregroundStyle(Theme.muted)
-                    }
-                } header: { Text("Apple Health") }
+                Group {
+                    Section {
+                        switch health.status {
+                        case .ready:
+                            Label("Reading your steps", systemImage: "heart.fill").foregroundStyle(Theme.root)
+                            Text("If steps stay at 0, open the Health app, then Sharing, Apps, Rootwalk, and turn on Steps.")
+                                .font(.footnote).foregroundStyle(Theme.muted)
+                        case .notAsked, .failed:
+                            Button("Connect Apple Health") { Task { await health.start() } }
+                        case .unavailable:
+                            Text("Apple Health isn't available on this device.").foregroundStyle(Theme.muted)
+                        }
+                    } header: { Text("Apple Health") }
 
-                Section {
-                    Toggle("Vault reminders", isOn: Binding(
-                        get: { reminders.isOn },
-                        set: { on in Task { await reminders.setOn(on, profile: store.profile) } }
-                    ))
-                } header: { Text("Reminders") } footer: {
-                    Text(reminders.blockedInSettings
-                         ? "Notifications are off for Rootwalk. Turn them on in the iPhone Settings app."
-                         : "One nudge at 7 pm if today's vault is still open, and one at 8:30 am when a new vault opens.")
-                }
-
-                Section {
-                    if gameCenter.isSignedIn {
-                        Text("Signed in as \(gameCenter.playerName ?? "you")")
-                        Button("Leaderboards") { gameCenter.showLeaderboards() }
-                        Button("Achievements") { gameCenter.showAchievements() }
-                        Toggle("Share my daily steps", isOn: Binding(
-                            get: { gameCenter.sharesSteps },
-                            set: { gameCenter.setSharesSteps($0, profile: store.profile) }
+                    Section {
+                        Toggle("Vault reminders", isOn: Binding(
+                            get: { reminders.isOn },
+                            set: { on in Task { await reminders.setOn(on, profile: store.profile) } }
                         ))
-                    } else if gameCenter.signInFailed {
-                        Text("Not signed in. Open the iPhone Settings app, then Game Center, and sign in there.")
-                            .foregroundStyle(Theme.muted)
-                    } else {
-                        Button("Sign in to Game Center") { gameCenter.signIn() }
+                    } header: { Text("Reminders") } footer: {
+                        Text(reminders.blockedInSettings
+                             ? "Notifications are off for Rootwalk. Turn them on in the iPhone Settings app."
+                             : "One nudge at 7 pm if today's vault is still open, and one at 8:30 am when a new vault opens.")
                     }
-                    NavigationLink("Your achievements") { AchievementsList() }
-                } header: { Text("Game Center") } footer: {
-                    if gameCenter.isSignedIn {
-                        Text("Vaults cracked and your best streak go to Game Center. Your steps are only sent if you turn on sharing: today's count goes on the daily steps leaderboard, where other players can see it, and 10,000 steps in a day earns an achievement.")
+
+                    Section {
+                        if gameCenter.isSignedIn {
+                            Text("Signed in as \(gameCenter.playerName ?? "you")")
+                            Button("Leaderboards") { gameCenter.showLeaderboards() }
+                            Button("Achievements") { gameCenter.showAchievements() }
+                            Toggle("Share my daily steps", isOn: Binding(
+                                get: { gameCenter.sharesSteps },
+                                set: { gameCenter.setSharesSteps($0, profile: store.profile) }
+                            ))
+                        } else if gameCenter.signInFailed {
+                            Text("Not signed in. Open the iPhone Settings app, then Game Center, and sign in there.")
+                                .foregroundStyle(Theme.muted)
+                        } else {
+                            Button("Sign in to Game Center") { gameCenter.signIn() }
+                        }
+                        NavigationLink("Your achievements") { AchievementsList() }
+                    } header: { Text("Game Center") } footer: {
+                        if gameCenter.isSignedIn {
+                            Text("Vaults cracked and your best streak go to Game Center. Your steps are only sent if you turn on sharing: today's count goes on the daily steps leaderboard, where other players can see it, and 10,000 steps in a day earns an achievement.")
+                        }
                     }
+
+                    Section {
+                        if plus.isPlus {
+                            Label("Rootwalk Plus is active", systemImage: "checkmark.seal.fill").foregroundStyle(Theme.root)
+                            Button("Manage subscription") { manageOpen = true }
+                        } else {
+                            Button("See Rootwalk Plus") { paywallOpen = true }
+                            Button("Restore purchases") { Task { await plus.restore() } }
+                        }
+                        if let message = plus.message {
+                            Text(message).font(.footnote).foregroundStyle(Theme.muted)
+                        }
+                    } header: { Text("Rootwalk Plus") }
+
+                    Section {
+                        NavigationLink("Season 1 so far · \(store.unlockedStory.count) of \(story.count)") { StoryList() }
+                    } header: { Text("Story") }
+
+                    Section {
+                        Text("Rootwalk reads your step count from Apple Health and keeps your progress on this iPhone. Guard conversations run on Apple's on-device model. No Rootwalk account, no ads, no tracking.")
+                            .font(.footnote)
+                        Link("Privacy policy", destination: SettingsView.privacyURL)
+                        LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
+                    } header: { Text("About") }
                 }
-
-                Section {
-                    if plus.isPlus {
-                        Label("Rootwalk Plus is active", systemImage: "checkmark.seal.fill").foregroundStyle(Theme.root)
-                        Button("Manage subscription") { manageOpen = true }
-                    } else {
-                        Button("See Rootwalk Plus") { paywallOpen = true }
-                        Button("Restore purchases") { Task { await plus.restore() } }
-                    }
-                    if let message = plus.message {
-                        Text(message).font(.footnote).foregroundStyle(Theme.muted)
-                    }
-                } header: { Text("Rootwalk Plus") }
-
-                Section {
-                    NavigationLink("Season 1 so far · \(store.unlockedStory.count) of \(story.count)") { StoryList() }
-                } header: { Text("Story") }
-
-                Section {
-                    Text("Rootwalk reads your step count from Apple Health and keeps your progress on this iPhone. Guard conversations run on Apple's on-device model. No Rootwalk account, no ads, no tracking.")
-                        .font(.footnote)
-                    Link("Privacy policy", destination: SettingsView.privacyURL)
-                    LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
-                } header: { Text("About") }
+                .listRowBackground(Theme.panel)
             }
             .scrollContentBackground(.hidden)
             .background(Theme.bg.ignoresSafeArea())
@@ -98,6 +101,7 @@ struct SettingsView: View {
             .manageSubscriptionsSheet(isPresented: $manageOpen)
         }
         .preferredColorScheme(.dark)
+        .tint(Theme.root)
     }
 }
 
@@ -118,6 +122,7 @@ struct AchievementsList: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityValue(earned.contains(a) ? "Earned" : "Not yet")
+            .listRowBackground(Theme.panel)
         }
         .scrollContentBackground(.hidden)
         .background(Theme.bg.ignoresSafeArea())
@@ -134,6 +139,7 @@ struct StoryList: View {
             if beats.isEmpty {
                 Text("Crack your first daily vault to intercept the first message.")
                     .foregroundStyle(Theme.muted)
+                    .listRowBackground(Theme.panel)
             }
             ForEach(season1, id: \.title) { chapter in
                 let inChapter = beats.filter { $0.chapter == chapter.title }
@@ -145,6 +151,7 @@ struct StoryList: View {
                                 Text(beat.intercept.text)
                             }
                             .padding(.vertical, 2)
+                            .listRowBackground(Theme.panel)
                         }
                     }
                 }
@@ -242,5 +249,6 @@ struct PaywallView: View {
             .task { await plus.load() }
         }
         .preferredColorScheme(.dark)
+        .tint(Theme.root)
     }
 }
