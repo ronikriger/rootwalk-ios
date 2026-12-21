@@ -4,7 +4,12 @@ import RootwalkCore
 struct ContentView: View {
     @Environment(GameStore.self) private var store
     @Environment(HealthSteps.self) private var health
+    @Environment(GameCenter.self) private var gameCenter
+    @Environment(Reminders.self) private var reminders
+    @Environment(PlusStore.self) private var plus
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("onboarded") private var onboarded = false
+    @State private var settingsOpen = false
 
     var body: some View {
         ScrollView {
@@ -15,14 +20,16 @@ struct ContentView: View {
                 StatsRow()
                 WalkCard()
                 BreachView()
+                GuardCard()
                 HowItPlays()
                 #if DEBUG
                 TestControls()
                 #endif
-                Text("Rootwalk prototype · fictional targets, no real systems")
+                Text("Fictional companies and characters. No real systems are hacked.")
                     .font(.footnote)
                     .foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity)
+                    .multilineTextAlignment(.center)
                     .padding(.top, 4)
             }
             .padding(.horizontal, 16)
@@ -31,20 +38,42 @@ struct ContentView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
         .background(Theme.bg.ignoresSafeArea())
         .foregroundStyle(Theme.ink)
         .tint(Theme.root)
+        .sheet(isPresented: $settingsOpen) { SettingsView() }
+        .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { onboarded = !$0 })) {
+            OnboardingView { onboarded = true }
+        }
         .task {
             health.onUpdate = { [store] count in store.syncHealthSteps(count) }
-            await health.start()
+            store.onSaved = { [gameCenter, reminders] profile in
+                gameCenter.scheduleReport(profile: profile)
+                reminders.reschedule(profile: profile)
+            }
+            if onboarded {
+                await health.start()
+                gameCenter.signIn()
+            }
+            reminders.reschedule(profile: store.profile)
+            await plus.load()
+        }
+        .onChange(of: plus.isPlus, initial: true) { _, isPlus in
+            store.hasPlus = isPlus
+        }
+        .onChange(of: onboarded) { _, done in
+            if done { gameCenter.signIn() }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await health.refresh() } }
+            guard phase == .active else { return }
+            Task { await health.refresh() }
+            reminders.reschedule(profile: store.profile)
         }
     }
 
     private var header: some View {
-        HStack {
+        HStack(spacing: 10) {
             (Text("Root").foregroundStyle(Theme.ink) + Text("walk").foregroundStyle(Theme.root))
                 .font(Theme.display(34))
             Spacer()
@@ -59,6 +88,15 @@ struct ContentView: View {
             .overlay(Capsule().stroke(Theme.line))
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Streak: \(store.streak) days in a row")
+            Button {
+                settingsOpen = true
+            } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.title3)
+                    .foregroundStyle(Theme.muted)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Settings")
         }
         .padding(.top, 8)
     }

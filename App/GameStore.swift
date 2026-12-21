@@ -3,7 +3,8 @@ import Observation
 import RootwalkCore
 
 enum Mode: String, CaseIterable, Identifiable {
-    case daily = "Daily vault"
+    case daily = "Daily"
+    case archive = "Archive"
     case training = "Training"
 
     var id: String { rawValue }
@@ -25,18 +26,32 @@ final class GameStore {
     private(set) var entry: [Int] = []
     private(set) var training = TrainingRun.random()
     private(set) var picking = false
+    private(set) var archiveDay: DayKey
     var notice: Notice?
 
-    @ObservationIgnored private let fileURL: URL
+    /// Set from the App Store subscription state.
+    var hasPlus = false
 
-    init(fileURL: URL? = nil) {
+    // Guard missions
+    private(set) var guardBusy = false
+    var guardNotice: Notice?
+
+    /// Called after every save, for Game Center and reminders.
+    @ObservationIgnored var onSaved: (@MainActor (Profile) -> Void)?
+
+    @ObservationIgnored private let fileURL: URL
+    @ObservationIgnored let brain: GuardBrain
+
+    init(fileURL: URL? = nil, brain: GuardBrain? = nil) {
         let url = fileURL ?? GameStore.defaultFileURL()
         self.fileURL = url
+        self.brain = brain ?? makeGuardBrain()
+        var loaded = Profile()
         if let data = try? Data(contentsOf: url), let saved = try? JSONDecoder().decode(Profile.self, from: data) {
-            profile = saved
-        } else {
-            profile = Profile()
+            loaded = saved
         }
+        profile = loaded
+        archiveDay = DayKey.today().adding(days: loaded.dayOffset - 1)
     }
 
     nonisolated static func defaultFileURL() -> URL {
@@ -51,6 +66,7 @@ final class GameStore {
         } catch {
             print("Rootwalk could not save: \(error)")
         }
+        onSaved?(profile)
     }
 
     // MARK: What the screen reads
@@ -58,18 +74,49 @@ final class GameStore {
     var today: DayKey { DayKey.today().adding(days: profile.dayOffset) }
     var isRealToday: Bool { profile.dayOffset == 0 }
     var record: DayRecord { profile.record(for: today) }
+    /// Only the daily vault costs bandwidth and counts for streaks and story.
     var isDaily: Bool { mode == .daily }
-    var code: [Int] { isDaily ? dailyCode(for: today) : training.code }
-    var vault: VaultState { isDaily ? record.vault : training.vault }
+    var isLocked: Bool { mode == .archive && !hasPlus }
+
+    var code: [Int] {
+        switch mode {
+        case .daily: dailyCode(for: today)
+        case .archive: dailyCode(for: archiveDay)
+        case .training: training.code
+        }
+    }
+
+    var vault: VaultState {
+        switch mode {
+        case .daily: record.vault
+        case .archive: profile.archive[archiveDay] ?? VaultState()
+        case .training: training.vault
+        }
+    }
+
     var isDone: Bool { vault.status != .open }
     var streak: Int { profile.streak(today: today) }
     var bandwidth: Int { record.bandwidth }
+    var archiveDays: [DayKey] { profile.archiveDays(before: today) }
 
-    var targetTitle: String { isDaily ? targetName(for: today) : "Training node" }
+    var targetTitle: String {
+        switch mode {
+        case .daily: targetName(for: today)
+        case .archive: targetName(for: archiveDay)
+        case .training: "Training node"
+        }
+    }
+
     var targetSubtitle: String {
-        guard isDaily else { return "Free guesses, no streak" }
-        let date = today.date().formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
-        return "Vault #\(today.vaultNumber) · \(date)"
+        switch mode {
+        case .daily: "Vault #\(today.vaultNumber) · \(Self.shortDate(today))"
+        case .archive: "Archive · vault #\(archiveDay.vaultNumber) · \(Self.shortDate(archiveDay))"
+        case .training: "Free guesses, no streak"
+        }
+    }
+
+    static func shortDate(_ day: DayKey) -> String {
+        day.date().formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 
     /// Codes still possible at the start and after each guess.
@@ -77,7 +124,13 @@ final class GameStore {
 
     var shareText: String { RootwalkCore.shareText(day: today, record: record) }
 
-    var intercept: Intercept { RootwalkCore.intercept(forCracked: profile.vaultsCracked(through: today)) }
+    var storyBeat: StoryBeat { RootwalkCore.storyBeat(forCracked: profile.vaultsCracked(through: today)) }
+
+    /// Story messages unlocked so far, in order.
+    var unlockedStory: [StoryBeat] {
+        let n = min(story.count, profile.totalCracked)
+        return n == 0 ? [] : (1...n).map { RootwalkCore.storyBeat(forCracked: $0) }
+    }
 
     // MARK: Steps
 
@@ -91,14 +144,32 @@ final class GameStore {
         notice = Notice(text: "Walked \(formatCount(count)) test steps. +\(count / Rules.stepsPerMB) MB.", tone: .good)
     }
 
+    // MARK: Modes
+
+    func setMode(_ newMode: Mode) {
+        guard newMode != mode else { return }
+        mode = newMode
+        clearTurn()
+    }
+
+    func selectArchiveDay(_ day: DayKey) {
+        archiveDay = day
+        clearTurn()
+    }
+
+    func newTraining() {
+        training = .random()
+        clearTurn()
+    }
+
     // MARK: Playing
 
     func tapDigit(_ digit: Int) {
-        guard !isDone, entry.count < Rules.codeLength, !entry.contains(digit) else { return }
+        guard !isDone, !isLocked, entry.count < Rules.codeLength, !entry.contains(digit) else { return }
         picking = false
         notice = nil
         entry.append(digit)
-        if !isDaily, entry.count == Rules.codeLength, let i = vault.contradiction(for: entry, code: code) {
+        if mode == .training, entry.count == Rules.codeLength, let i = vault.contradiction(for: entry, code: code) {
             notice = Notice(text: "Heads up: \(digits(entry)) can't be the code, it doesn't fit guess \(i + 1). Fine if you're fishing for info.")
         }
     }
@@ -110,15 +181,15 @@ final class GameStore {
     }
 
     func runGuess() {
-        guard entry.count == Rules.codeLength else { return }
+        guard entry.count == Rules.codeLength, !isLocked else { return }
         let guess = entry
+        let code = self.code
         do {
             let feedback: Feedback
             if isDaily {
-                let code = self.code
                 feedback = try updateRecord { try $0.guess(guess, code: code) }
             } else {
-                feedback = try training.guess(guess)
+                feedback = try playFree { vault in try vault.applyGuess(guess, code: code) }
             }
             entry = []
             picking = false
@@ -137,16 +208,15 @@ final class GameStore {
     }
 
     func sniff() {
+        guard !isLocked else { return }
+        let code = self.code
         do {
+            var rng = SystemUnitRandom()
             let digit: Int
             if isDaily {
-                let code = self.code
-                digit = try updateRecord { record in
-                    var rng = SystemUnitRandom()
-                    return try record.sniff(code: code, rng: &rng)
-                }
+                digit = try updateRecord { try $0.sniff(code: code, rng: &rng) }
             } else {
-                digit = try training.sniff()
+                digit = try playFree { vault in try vault.applySniff(code: code, rng: &rng) }
             }
             notice = Notice(text: "Sniffed: \(digit) is not in the code.", tone: .good)
         } catch GameError.nothingLeft {
@@ -157,6 +227,7 @@ final class GameStore {
     }
 
     func toggleProbe() {
+        guard !isLocked else { return }
         if picking {
             picking = false
             notice = nil
@@ -180,13 +251,13 @@ final class GameStore {
 
     func probe(slot: Int) {
         guard canPick(slot: slot) else { return }
+        let code = self.code
         do {
             let digit: Int
             if isDaily {
-                let code = self.code
                 digit = try updateRecord { try $0.probe(slot: slot, code: code) }
             } else {
-                digit = try training.probe(slot: slot)
+                digit = try playFree { vault in try vault.applyProbe(slot: slot, code: code) }
             }
             picking = false
             notice = Notice(text: "Probed slot \(slot + 1): it's \(digit).", tone: .good)
@@ -197,28 +268,107 @@ final class GameStore {
     }
 
     func cycleNote(_ digit: Int) {
+        guard !isLocked else { return }
         if isDaily {
             updateRecord { $0.vault.cycleNote(digit) }
         } else {
-            training.vault.cycleNote(digit)
+            playFree { vault in vault.cycleNote(digit) }
         }
     }
 
-    func setMode(_ newMode: Mode) {
-        guard newMode != mode else { return }
-        mode = newMode
-        clearTurn()
+    // MARK: Guard missions
+
+    var guardMission: GuardMission? { profile.guardDay(for: today).current }
+    var guardAvailability: GuardAvailability { brain.availability }
+    var canStartGuardMission: Bool { profile.canStartGuardMission(on: today, plus: hasPlus) }
+    var nextGuardRumour: String {
+        guardPersona(for: today, attempt: profile.guardDay(for: today).started).rumour
     }
 
-    func newTraining() {
-        training = .random()
-        clearTurn()
+    func startGuardMission() {
+        guard canStartGuardMission else {
+            guardNotice = Notice(text: "That's today's free guard. Rootwalk Plus gives you as many as you like.", tone: .bad)
+            return
+        }
+        guard guardMission?.status != .open else { return }
+        profile.startGuardMission(on: today)
+        guardNotice = nil
+        save()
+    }
+
+    /// Sends a message to today's guard. Returns true if it was accepted, so
+    /// the screen can clear the text field.
+    @discardableResult
+    func sendToGuard(_ raw: String) async -> Bool {
+        guard let mission = guardMission, mission.status == .open, !guardBusy else { return false }
+        let message = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let check = mission.check(message)
+        switch check {
+        case .tooShort:
+            guardNotice = Notice(text: "Say a bit more than that.")
+            return false
+        case .tooLong:
+            guardNotice = Notice(text: "Keep it under \(GuardJudge.maxLength) characters.")
+            return false
+        case .ok, .jailbreak, .repeated:
+            break
+        }
+        guard record.bandwidth >= Rules.guardMessageMB else {
+            show(GameError.needBandwidth(mb: Rules.guardMessageMB, steps: (Rules.guardMessageMB - record.bandwidth) * Rules.stepsPerMB), into: \.guardNotice)
+            return false
+        }
+        guardNotice = nil
+
+        var reply = ""
+        var change = 0
+        if let canned = mission.cannedReply(for: check) {
+            reply = canned.text
+            change = canned.change
+        } else {
+            guardBusy = true
+            defer { guardBusy = false }
+            do {
+                let turn = try await brain.reply(
+                    instructions: GuardPrompt.instructions(for: mission.persona, at: targetName(for: today)),
+                    history: mission.lines,
+                    prompt: GuardPrompt.turn(message: message, trust: mission.trust),
+                    missionID: "\(today.id)-\(profile.guardDay(for: today).started)"
+                )
+                reply = turn.reply
+                change = turn.trustChange
+            } catch GuardBrainError.guardrail {
+                reply = "\(mission.persona.name) frowns. \"Let's keep this friendly.\""
+                change = -1
+            } catch {
+                guardNotice = Notice(text: "\(mission.persona.name) didn't catch that. Try again in a moment.", tone: .bad)
+                return false
+            }
+        }
+
+        // The day may have been reset while the guard was thinking.
+        guard guardMission?.status == .open else { return false }
+        updateRecord { try? $0.chargeGuardMessage() }
+        let status = profile.recordGuardTurn(on: today, message: message, reply: reply, trustChange: change)
+        if status == .won {
+            var rng = SystemUnitRandom()
+            let code = dailyCode(for: today)
+            if let slot = updateRecord({ $0.grantGuardProbe(code: code, rng: &rng) }) {
+                guardNotice = Notice(text: "You're in. On the way past, you spot slot \(slot + 1) of today's vault: it's \(code[slot]).", tone: .good)
+            } else {
+                guardNotice = Notice(text: "You're in. Today's vault is already settled, but the guard won't forget you.", tone: .good)
+            }
+        } else if status == .lost {
+            guardNotice = Notice(text: "No luck this time. Each guard is different; read the rumour before you start.", tone: .bad)
+        }
+        save()
+        return true
     }
 
     // MARK: Test controls
 
     func skipDay() {
         profile.dayOffset += 1
+        archiveDay = today.adding(days: -1)
         save()
         mode = .daily
         clearTurn()
@@ -227,6 +377,7 @@ final class GameStore {
 
     func backToToday() {
         profile.dayOffset = 0
+        archiveDay = today.adding(days: -1)
         save()
         mode = .daily
         clearTurn()
@@ -236,6 +387,8 @@ final class GameStore {
     func wipe() {
         profile = Profile()
         training = .random()
+        archiveDay = today.adding(days: -1)
+        guardNotice = nil
         save()
         mode = .daily
         clearTurn()
@@ -261,12 +414,29 @@ final class GameStore {
         return result
     }
 
-    private func show(_ error: Error) {
+    /// Changes the training or archive vault, which cost nothing.
+    @discardableResult
+    private func playFree<T>(_ change: (inout VaultState) throws -> T) rethrows -> T {
+        switch mode {
+        case .training:
+            return try change(&training.vault)
+        case .archive:
+            var v = profile.archive[archiveDay] ?? VaultState()
+            let result = try change(&v)
+            profile.archive[archiveDay] = v
+            save()
+            return result
+        case .daily:
+            preconditionFailure("The daily vault costs bandwidth; use updateRecord.")
+        }
+    }
+
+    private func show(_ error: Error, into keyPath: ReferenceWritableKeyPath<GameStore, Notice?> = \.notice) {
         switch error as? GameError {
         case let .needBandwidth(mb, steps):
-            notice = Notice(text: "This needs \(mb) MB. Walk about \(formatCount(steps)) more steps.", tone: .bad)
+            self[keyPath: keyPath] = Notice(text: "This needs \(mb) MB. Walk about \(formatCount(steps)) more steps.", tone: .bad)
         case .nothingLeft:
-            notice = Notice(text: "Nothing left to use that on.")
+            self[keyPath: keyPath] = Notice(text: "Nothing left to use that on.")
         case .closed, .invalidGuess, .none:
             break
         }

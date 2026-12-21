@@ -5,54 +5,121 @@ import RootwalkCore
 struct BreachView: View {
     @Environment(GameStore.self) private var store
 
+    @State private var paywallOpen = false
+
     private let keys = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0]
+
+    private var heading: String {
+        switch store.mode {
+        case .daily: "Today's breach"
+        case .archive: "Past vaults"
+        case .training: "Training"
+        }
+    }
+
+    /// The board shows unless the archive is locked or has nothing in it yet.
+    private var showsBoard: Bool {
+        store.mode != .archive || (!store.isLocked && !store.archiveDays.isEmpty)
+    }
+
+    // MARK: Archive
+
+    @ViewBuilder private var archiveHeader: some View {
+        if store.isLocked {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Replay every daily vault you missed, back to vault #1. Archive vaults are free to play and don't touch your streak.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.muted)
+                Button("Unlock with Rootwalk Plus") { paywallOpen = true }
+                    .buttonStyle(PillButtonStyle(primary: true))
+            }
+        } else if store.archiveDays.isEmpty {
+            Text("No past vaults yet. The archive fills up from tomorrow.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.muted)
+        } else {
+            Menu {
+                ForEach(store.archiveDays, id: \.self) { day in
+                    Button("Vault #\(day.vaultNumber) · \(GameStore.shortDate(day))\(archiveMark(day))") {
+                        store.selectArchiveDay(day)
+                    }
+                }
+            } label: {
+                HStack {
+                    Text("Vault #\(store.archiveDay.vaultNumber) · \(GameStore.shortDate(store.archiveDay))")
+                    Spacer()
+                    Image(systemName: "chevron.up.chevron.down")
+                }
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .accessibilityLabel("Choose a past vault")
+        }
+    }
+
+    private func archiveMark(_ day: DayKey) -> String {
+        let daily = store.profile.days[day]?.vault.status
+        let replay = store.profile.archive[day]?.status
+        if daily == .won || replay == .won { return " · cracked" }
+        if daily == .lost || replay == .lost { return " · traced" }
+        return ""
+    }
 
     var body: some View {
         let modeBinding = Binding(get: { store.mode }, set: { store.setMode($0) })
 
         Card {
-            Text("Today's breach").font(Theme.display(21))
+            Text(heading).font(Theme.display(21))
 
             Picker("Mode", selection: modeBinding) {
                 ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
 
-            HStack(alignment: .firstTextBaseline) {
-                Text(store.targetTitle).font(Theme.display(20))
-                Spacer()
-                Text(store.targetSubtitle).font(.footnote).foregroundStyle(Theme.muted)
+            if store.mode == .archive {
+                archiveHeader
             }
 
-            slots
+            if showsBoard {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(store.targetTitle).font(Theme.display(20))
+                    Spacer()
+                    Text(store.targetSubtitle).font(.footnote).foregroundStyle(Theme.muted)
+                }
 
-            (Text("Crack the 4-digit code. No digit repeats. ")
-                + Text("Locked").foregroundStyle(Theme.root).bold()
-                + Text(" means the right digit in the right slot; ")
-                + Text("loose").foregroundStyle(Theme.root).bold()
-                + Text(" means the right digit in the wrong slot."))
-                .font(.footnote)
-                .foregroundStyle(Theme.muted)
+                slots
 
-            guessLog
+                (Text("Crack the 4-digit code. No digit repeats. ")
+                    + Text("Locked").foregroundStyle(Theme.root).bold()
+                    + Text(" means the right digit in the right slot; ")
+                    + Text("loose").foregroundStyle(Theme.root).bold()
+                    + Text(" means the right digit in the wrong slot."))
+                    .font(.footnote)
+                    .foregroundStyle(Theme.muted)
 
-            if !store.isDone {
-                notes
-                keypad
-                tools
-            }
+                guessLog
 
-            if let notice = store.notice {
-                Text(notice.text)
-                    .font(.subheadline)
-                    .foregroundStyle(notice.tone == .good ? Theme.root : notice.tone == .bad ? Theme.hot : Theme.ink)
-                    .accessibilityAddTraits(.updatesFrequently)
-            }
+                if !store.isDone {
+                    notes
+                    keypad
+                    tools
+                }
 
-            if store.isDone {
-                ResultView()
+                if let notice = store.notice {
+                    Text(notice.text)
+                        .font(.subheadline)
+                        .foregroundStyle(notice.tone == .good ? Theme.root : notice.tone == .bad ? Theme.hot : Theme.ink)
+                        .accessibilityAddTraits(.updatesFrequently)
+                }
+
+                if store.isDone {
+                    ResultView()
+                }
             }
         }
+        .sheet(isPresented: $paywallOpen) { PaywallView() }
         .sensoryFeedback(.selection, trigger: store.entry.count)
         .sensoryFeedback(.impact(weight: .medium), trigger: store.vault.guesses.count)
         .sensoryFeedback(trigger: store.vault.status) { _, status in

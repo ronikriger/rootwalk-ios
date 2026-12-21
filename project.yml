@@ -8,6 +8,12 @@ options:
 packages:
   RootwalkCore:
     path: RootwalkCore
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ""
 targets:
   Rootwalk:
     type: application
@@ -16,15 +22,21 @@ targets:
       - App
     dependencies:
       - package: RootwalkCore
+      - sdk: GameKit.framework
+      - sdk: StoreKit.framework
+      - sdk: HealthKit.framework
     info:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Rootwalk
-        CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.puzzle-games
         NSHealthShareUsageDescription: Rootwalk reads your step count to charge your bandwidth. It never writes to Health.
         UILaunchScreen:
           UIColorName: LaunchBackground
+        UIRequiredDeviceCapabilities:
+          - healthkit
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UIUserInterfaceStyle: Dark
@@ -34,13 +46,41 @@ targets:
       properties:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
+        com.apple.developer.game-center: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.rootwalk
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
-        SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        DEVELOPMENT_TEAM: ""
+        # Guard missions use Apple's on-device model on iOS 26 and later.
+        # Weak linking lets the app still open on iOS 17 to 25.
+        OTHER_LDFLAGS: ["$(inherited)", "-weak_framework", "FoundationModels"]
+  RootwalkTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - AppTests
+    dependencies:
+      - target: Rootwalk
+      - package: RootwalkCore
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.rootwalk.tests
+        TARGETED_DEVICE_FAMILY: "1"
+schemes:
+  Rootwalk:
+    build:
+      targets:
+        Rootwalk: all
+        RootwalkTests: [test]
+    run:
+      config: Debug
+      storeKitConfiguration: Rootwalk.storekit
+    test:
+      config: Debug
+      targets:
+        - RootwalkTests
+    archive:
+      config: Release

@@ -53,7 +53,7 @@ struct ResultView: View {
                     Label("Share result", systemImage: "square.and.arrow.up")
                 }
                 .buttonStyle(PillButtonStyle(primary: true))
-            } else {
+            } else if store.mode == .training {
                 Button("New training run") { store.newTraining() }
                     .buttonStyle(PillButtonStyle(primary: true))
             }
@@ -70,14 +70,25 @@ struct ResultView: View {
         HStack(alignment: .top, spacing: 12) {
             Rectangle().fill(Theme.gold).frame(width: 3)
             VStack(alignment: .leading, spacing: 4) {
-                if store.isDaily && vault.status == .won {
-                    let msg = store.intercept
-                    Text("Intercepted · \(msg.from)").font(.footnote.weight(.semibold)).foregroundStyle(Theme.gold)
-                    Text(msg.text)
-                } else if store.isDaily {
+                switch (store.mode, vault.status) {
+                case (.daily, .won):
+                    let beat = store.storyBeat
+                    Text("Intercepted · \(beat.intercept.from)").font(.footnote.weight(.semibold)).foregroundStyle(Theme.gold)
+                    Text(beat.intercept.text)
+                    Text(beat.isRerun
+                         ? "Season 1 complete · replaying \(beat.number) of \(story.count)"
+                         : "Season 1 · \(beat.chapter) · \(beat.number) of \(story.count)")
+                        .font(.caption)
+                        .foregroundStyle(Theme.muted)
+                case (.daily, _):
                     Text("Trace closed").font(.footnote.weight(.semibold)).foregroundStyle(Theme.gold)
                     Text("The vault locked you out. A new one opens tomorrow; walk tonight to come in charged.")
-                } else {
+                case (.archive, _):
+                    Text(vault.status == .won ? "Archive vault cracked" : "Archive trace closed")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.gold)
+                    Text("Code was \(store.code.map(String.init).joined()). Pick another past vault above.")
+                case (.training, _):
                     Text(vault.status == .won ? "Training node cracked" : "Training trace closed")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(Theme.gold)

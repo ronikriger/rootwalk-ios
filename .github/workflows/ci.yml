@@ -14,7 +14,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Pick the newest Xcode
         run: |
@@ -42,12 +42,21 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | xcbeautify --renderer github-actions
 
+      - name: App tests on a simulator
+        run: |
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key)[] | select(.key | test("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
+          NAME=$(xcrun simctl list devices available -j | jq -r --arg u "$UDID" '.devices[][] | select(.udid == $u) | .name')
+          echo "::notice title=Simulator::$NAME ($UDID)"
+          xcodebuild -project Rootwalk.xcodeproj -scheme Rootwalk \
+            -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO test 2>&1 | tee test.log | xcbeautify --renderer github-actions
+
       - name: Report errors
         if: failure()
         run: |
-          for f in core.log build.log; do
+          for f in core.log build.log test.log; do
             [ -f "$f" ] || continue
-            grep -E "error:|fatal error|\*\* BUILD FAILED|failed" "$f" | sort -u | head -40 | while IFS= read -r line; do
+            grep -E "error:|fatal error|\*\* (BUILD|TEST) FAILED|failed|XCTAssert" "$f" | sort -u | head -40 | while IFS= read -r line; do
               echo "::error title=$f::${line:0:900}"
             done
           done
