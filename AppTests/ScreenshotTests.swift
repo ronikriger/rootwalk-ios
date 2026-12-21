@@ -53,7 +53,7 @@ final class ScreenshotTests: XCTestCase {
         type(store, [c[0], c[1], out[2], out[3]]); store.runGuess()
     }
 
-    private func shoot<V: View>(_ name: String, _ view: V, store: GameStore, plus: PlusStore = PlusStore(), height: CGFloat? = nil) async throws {
+    private func shoot<V: View>(_ name: String, _ view: V, store: GameStore, plus: PlusStore? = nil, height: CGFloat? = nil) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         var size = scene.screen.bounds.size
@@ -65,7 +65,7 @@ final class ScreenshotTests: XCTestCase {
             .environment(HealthSteps(preview: .ready))
             .environment(GameCenter())
             .environment(Reminders())
-            .environment(plus)
+            .environment(plus ?? PlusStore())
             .preferredColorScheme(.dark))
         window.isHidden = false
         window.layoutIfNeeded()
