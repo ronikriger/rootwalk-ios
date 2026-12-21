@@ -11,6 +11,10 @@ import UIKit
 final class GameCenter {
     private(set) var isSignedIn = false
     private(set) var playerName: String?
+    private(set) var signInFailed = false
+    /// Steps come from Apple Health, so they stay on the phone unless the
+    /// player turns this on.
+    private(set) var sharesSteps = UserDefaults.standard.bool(forKey: "gc.sharesSteps")
 
     @ObservationIgnored private var pending: Profile?
     @ObservationIgnored private var reportTask: Task<Void, Never>?
@@ -26,6 +30,12 @@ final class GameCenter {
         set { defaults.set(newValue, forKey: "gc.lastScores") }
     }
 
+    func setSharesSteps(_ on: Bool, profile: Profile) {
+        sharesSteps = on
+        defaults.set(on, forKey: "gc.sharesSteps")
+        scheduleReport(profile: profile)
+    }
+
     func signIn() {
         GKLocalPlayer.local.authenticateHandler = { [weak self] viewController, _ in
             Task { @MainActor in
@@ -36,6 +46,7 @@ final class GameCenter {
                 guard let self else { return }
                 let player = GKLocalPlayer.local
                 self.isSignedIn = player.isAuthenticated
+                self.signInFailed = !player.isAuthenticated
                 self.playerName = player.isAuthenticated ? player.displayName : nil
                 GKAccessPoint.shared.isActive = false
                 if let pending = self.pending { self.scheduleReport(profile: pending) }
@@ -58,12 +69,14 @@ final class GameCenter {
 
     private func report(profile: Profile) async {
         let today = DayKey.today()
-        let scores: [(Leaderboard, String, Int)] = [
+        var scores: [(Leaderboard, String, Int)] = [
             (.vaultsCracked, Leaderboard.vaultsCracked.rawValue, profile.totalCracked),
             (.bestStreak, Leaderboard.bestStreak.rawValue, profile.longestStreak()),
-            // The daily board resets each day, so it's tracked per day.
-            (.dailySteps, "\(Leaderboard.dailySteps.rawValue).\(today.id)", profile.record(for: today).steps),
         ]
+        if sharesSteps {
+            // The daily board resets each day, so it's tracked per day.
+            scores.append((.dailySteps, "\(Leaderboard.dailySteps.rawValue).\(today.id)", profile.record(for: today).steps))
+        }
         var sent = lastScores
         for (board, key, value) in scores where value > 0 && sent[key] != value {
             do {
@@ -75,7 +88,9 @@ final class GameCenter {
         }
         lastScores = sent.filter { !$0.key.hasPrefix(Leaderboard.dailySteps.rawValue) || $0.key.hasSuffix(today.id) }
 
-        let fresh = profile.earnedAchievements().map(\.rawValue).filter { !reported.contains($0) }
+        let fresh = profile.earnedAchievements()
+            .filter { sharesSteps || !$0.usesHealthData }
+            .map(\.rawValue).filter { !reported.contains($0) }
         guard !fresh.isEmpty else { return }
         let achievements = fresh.map { id -> GKAchievement in
             let a = GKAchievement(identifier: id)

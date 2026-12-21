@@ -8,6 +8,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Build and test
@@ -42,21 +45,62 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | xcbeautify --renderer github-actions
 
-      - name: App tests on a simulator
+      # The smallest iPhone runs every test; the largest makes the App Store
+      # screenshots at the size Apple asks for.
+      - name: App tests on simulators
         run: |
           set -o pipefail
-          UDID=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key)[] | select(.key | test("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
-          NAME=$(xcrun simctl list devices available -j | jq -r --arg u "$UDID" '.devices[][] | select(.udid == $u) | .name')
-          echo "::notice title=Simulator::$NAME ($UDID)"
+          pick() {
+            xcrun simctl list devices available -j | jq -r --arg re "$1" \
+              '[.devices | to_entries | sort_by(.key)[] | select(.key | test("iOS")) | .value[] | select(.name | test($re))] | last | .udid // empty'
+          }
+          SMALL=$(pick '^iPhone SE'); [ -n "$SMALL" ] || SMALL=$(pick '^iPhone')
+          LARGE=$(pick '^iPhone [0-9]+ Pro Max'); [ -n "$LARGE" ] || LARGE=$SMALL
+          TEST_RUNNER_SHOTS_DIR="$RUNNER_TEMP/shots/small" \
           xcodebuild -project Rootwalk.xcodeproj -scheme Rootwalk \
-            -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO test 2>&1 | tee test.log | xcbeautify --renderer github-actions
+            -destination "id=$SMALL" CODE_SIGNING_ALLOWED=NO test 2>&1 | tee test.log | xcbeautify --renderer github-actions
+          TEST_RUNNER_SHOTS_DIR="$RUNNER_TEMP/shots/large" \
+          xcodebuild -project Rootwalk.xcodeproj -scheme Rootwalk \
+            -destination "id=$LARGE" CODE_SIGNING_ALLOWED=NO \
+            -only-testing:RootwalkTests/ScreenshotTests test 2>&1 | tee shots.log | xcbeautify --renderer github-actions
+          echo "::notice title=App tests::$(grep -hE 'Executed [0-9]+ tests' test.log shots.log | sort -u | tr '\n' ';')"
+          echo "::notice title=Screenshots::$(cd "$RUNNER_TEMP/shots" && find . -name '*.png' | sort | tr '\n' ' ')"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: error
 
       - name: Report errors
         if: failure()
         run: |
-          for f in core.log build.log test.log; do
+          for f in core.log build.log test.log shots.log; do
             [ -f "$f" ] || continue
             grep -E "error:|fatal error|\*\* (BUILD|TEST) FAILED|failed|XCTAssert" "$f" | sort -u | head -40 | while IFS= read -r line; do
               echo "::error title=$f::${line:0:900}"
             done
           done
+
+  # Keeps the latest screenshots on their own branch, always one commit, so
+  # they can be browsed without growing the history of main.
+  screenshots:
+    name: Publish screenshots
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: screenshots
+          path: shots
+      - run: |
+          cd shots
+          git init -q -b screenshots
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Screenshots of ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" screenshots

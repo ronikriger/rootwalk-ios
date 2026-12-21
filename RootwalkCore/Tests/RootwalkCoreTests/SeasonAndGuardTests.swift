@@ -205,4 +205,16 @@ final class SeasonAndGuardTests: XCTestCase {
         let back = try JSONDecoder().decode(Profile.self, from: JSONEncoder().encode(p))
         XCTAssertEqual(back, p)
     }
+
+    func testDayIsGregorianOnAnyPhone() {
+        XCTAssertEqual(DayKey.localGregorian.identifier, .gregorian)
+        let noon = DayKey(year: 2026, month: 12, day: 24).date()
+        XCTAssertEqual(DayKey(date: noon).id, "2026-12-24")
+        // What a phone set to the Buddhist calendar would have produced.
+        XCTAssertEqual(DayKey(date: noon, calendar: Calendar(identifier: .buddhist)).year, 2569)
+    }
+
+    func testOnlyTheStepsAchievementUsesHealthData() {
+        XCTAssertEqual(Achievement.allCases.filter(\.usesHealthData), [.steps10k])
+    }
 }

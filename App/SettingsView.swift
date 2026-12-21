@@ -46,11 +46,22 @@ struct SettingsView: View {
                         Text("Signed in as \(gameCenter.playerName ?? "you")")
                         Button("Leaderboards") { gameCenter.showLeaderboards() }
                         Button("Achievements") { gameCenter.showAchievements() }
+                        Toggle("Share my daily steps", isOn: Binding(
+                            get: { gameCenter.sharesSteps },
+                            set: { gameCenter.setSharesSteps($0, profile: store.profile) }
+                        ))
+                    } else if gameCenter.signInFailed {
+                        Text("Not signed in. Open the iPhone Settings app, then Game Center, and sign in there.")
+                            .foregroundStyle(Theme.muted)
                     } else {
                         Button("Sign in to Game Center") { gameCenter.signIn() }
                     }
                     NavigationLink("Your achievements") { AchievementsList() }
-                } header: { Text("Game Center") }
+                } header: { Text("Game Center") } footer: {
+                    if gameCenter.isSignedIn {
+                        Text("Vaults cracked and your best streak go to Game Center. Your steps are only sent if you turn on sharing: today's count goes on the daily steps leaderboard, where other players can see it, and 10,000 steps in a day earns an achievement.")
+                    }
+                }
 
                 Section {
                     if plus.isPlus {
@@ -70,7 +81,7 @@ struct SettingsView: View {
                 } header: { Text("Story") }
 
                 Section {
-                    Text("Rootwalk reads your step count from Apple Health and keeps everything on this iPhone. Guard conversations run on Apple's on-device model. No account, no ads, no tracking.")
+                    Text("Rootwalk reads your step count from Apple Health and keeps your progress on this iPhone. Guard conversations run on Apple's on-device model. No Rootwalk account, no ads, no tracking.")
                         .font(.footnote)
                     Link("Privacy policy", destination: SettingsView.privacyURL)
                     LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–")
@@ -194,8 +205,14 @@ struct PaywallView: View {
                         }
                         .buttonStyle(PillButtonStyle(primary: true))
                         .disabled(plus.busy)
+                    } else if plus.loading || !plus.triedLoading {
+                        ProgressView("Loading price…")
                     } else {
-                        ProgressView("Loading price…").task { await plus.load() }
+                        Text("Rootwalk Plus isn't available from the App Store right now. Check your connection and try again.")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.gold)
+                        Button("Try again") { Task { await plus.load() } }
+                            .buttonStyle(PillButtonStyle())
                     }
 
                     Button("Restore purchases") { Task { await plus.restore() } }
@@ -222,6 +239,7 @@ struct PaywallView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
             }
+            .task { await plus.load() }
         }
         .preferredColorScheme(.dark)
     }

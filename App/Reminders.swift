@@ -37,7 +37,7 @@ final class Reminders {
         center.removePendingNotificationRequests(withIdentifiers: ["rootwalk.evening", "rootwalk.morning"])
         guard isOn else { return }
 
-        let cal = Calendar.current
+        let cal = DayKey.localGregorian
         let now = Date()
         let today = DayKey.today()
         let record = profile.record(for: today)
@@ -62,7 +62,8 @@ final class Reminders {
 
     private func add(_ center: UNUserNotificationCenter, id: String, content: UNMutableNotificationContent, at date: Date, calendar: Calendar) {
         content.sound = .default
-        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        var parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        parts.calendar = calendar
         let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
     }

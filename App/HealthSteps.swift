@@ -28,6 +28,14 @@ final class HealthSteps {
         if !HKHealthStore.isHealthDataAvailable() { status = .unavailable }
     }
 
+    /// On later launches: reads steps if the player has already answered the
+    /// Health question, and never brings the question up by itself.
+    func resume() async {
+        guard status == .notAsked else { return await refresh() }
+        let answer = try? await store.statusForAuthorizationRequest(toShare: [], read: [stepType])
+        if answer == .unnecessary { await start() }
+    }
+
     /// Asks for access (iOS shows its sheet only the first time), then reads
     /// steps and watches for new ones.
     func start() async {
@@ -63,6 +71,9 @@ final class HealthSteps {
             // Health reports "no data" as an error early in the day.
             count = 0
         }
+        // Midnight passed while Health was answering: that was yesterday's
+        // total, so read again instead of adding it to the new day.
+        guard Calendar.current.startOfDay(for: .now) == start else { return await refresh() }
         todaySteps = count
         onUpdate?(count)
     }

@@ -81,7 +81,7 @@ struct OnboardingView: View {
                 .foregroundStyle(Theme.root)
                 .padding(.top, 40)
             Text("Count your steps").font(Theme.display(32))
-            Text("Rootwalk reads your step count from Apple Health. It never writes to Health, and nothing leaves your iPhone.")
+            Text("Rootwalk reads your step count from Apple Health. It never writes to Health, and your steps stay on this iPhone unless you choose to share them on a leaderboard.")
                 .font(.body)
                 .foregroundStyle(Theme.muted)
             Spacer()

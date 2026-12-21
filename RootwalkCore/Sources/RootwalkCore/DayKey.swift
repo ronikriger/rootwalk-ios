@@ -7,13 +7,22 @@ public struct DayKey: Hashable, Comparable, Codable, Sendable, CustomStringConve
     public let month: Int
     public let day: Int
 
+    /// Gregorian in the phone's time zone, whatever calendar the phone shows.
+    /// A Buddhist or Japanese calendar would otherwise give another year,
+    /// and so another daily code.
+    public static var localGregorian: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .current
+        return cal
+    }
+
     public init(year: Int, month: Int, day: Int) {
         self.year = year
         self.month = month
         self.day = day
     }
 
-    public init(date: Date, calendar: Calendar = .current) {
+    public init(date: Date, calendar: Calendar = DayKey.localGregorian) {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         self.init(year: c.year!, month: c.month!, day: c.day!)
     }
@@ -24,7 +33,7 @@ public struct DayKey: Hashable, Comparable, Codable, Sendable, CustomStringConve
         self.init(year: parts[0], month: parts[1], day: parts[2])
     }
 
-    public static func today(calendar: Calendar = .current) -> DayKey {
+    public static func today(calendar: Calendar = DayKey.localGregorian) -> DayKey {
         DayKey(date: Date(), calendar: calendar)
     }
 
@@ -32,11 +41,11 @@ public struct DayKey: Hashable, Comparable, Codable, Sendable, CustomStringConve
     public var description: String { id }
 
     /// Noon on this day, which never falls in a daylight-saving gap.
-    public func date(calendar: Calendar = .current) -> Date {
+    public func date(calendar: Calendar = DayKey.localGregorian) -> Date {
         calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))!
     }
 
-    public func adding(days: Int, calendar: Calendar = .current) -> DayKey {
+    public func adding(days: Int, calendar: Calendar = DayKey.localGregorian) -> DayKey {
         DayKey(date: calendar.date(byAdding: .day, value: days, to: date(calendar: calendar))!, calendar: calendar)
     }
 

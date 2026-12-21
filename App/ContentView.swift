@@ -53,7 +53,7 @@ struct ContentView: View {
                 reminders.reschedule(profile: profile)
             }
             if onboarded {
-                await health.start()
+                await health.resume()
                 gameCenter.signIn()
             }
             reminders.reschedule(profile: store.profile)
@@ -67,6 +67,15 @@ struct ContentView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
+            store.refreshDay()
+            Task {
+                await health.refresh()
+                await plus.refreshEntitlement()
+            }
+            reminders.reschedule(profile: store.profile)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+            store.refreshDay()
             Task { await health.refresh() }
             reminders.reschedule(profile: store.profile)
         }

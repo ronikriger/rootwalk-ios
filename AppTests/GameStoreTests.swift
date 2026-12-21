@@ -177,6 +177,33 @@ final class GameStoreTests: XCTestCase {
         XCTAssertTrue(store.canStartGuardMission)
     }
 
+    func testMidnightOpensTheNextVault() {
+        var day = DayKey(year: 2026, month: 12, day: 24)
+        let store = GameStore(fileURL: url, brain: brain, clock: { day })
+        store.syncHealthSteps(3000)
+        type(store, store.code)
+        store.runGuess()
+        XCTAssertEqual(store.vault.status, .won)
+
+        day = DayKey(year: 2026, month: 12, day: 25)
+        store.syncHealthSteps(40)
+        XCTAssertEqual(store.today, day)
+        XCTAssertEqual(store.vault.status, .open)
+        XCTAssertEqual(store.record.steps, 40, "the new day starts from its own steps")
+        XCTAssertEqual(store.profile.record(for: DayKey(year: 2026, month: 12, day: 24)).steps, 3000)
+        XCTAssertNil(store.notice)
+        XCTAssertEqual(store.streak, 1)
+    }
+
+    func testUnreadableSaveIsKept() throws {
+        try Data("not json".utf8).write(to: url)
+        let store = makeStore()
+        store.addTestSteps(100)
+        let kept = url.appendingPathExtension("unreadable")
+        XCTAssertEqual(try String(contentsOf: kept, encoding: .utf8), "not json")
+        try FileManager.default.removeItem(at: kept)
+    }
+
     func testSkipDayStartsAFreshVault() {
         let store = makeStore()
         type(store, store.code)

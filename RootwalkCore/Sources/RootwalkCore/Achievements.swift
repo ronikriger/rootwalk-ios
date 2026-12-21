@@ -49,6 +49,12 @@ public enum Leaderboard: String, CaseIterable, Sendable {
     case dailySteps = "rootwalk.daily_steps"
 }
 
+extension Achievement {
+    /// Comes from Apple Health data, so it's only sent to Game Center if the
+    /// player chose to share steps.
+    public var usesHealthData: Bool { self == .steps10k }
+}
+
 extension Profile {
     /// The longest run of consecutive cracked days ever.
     public func longestStreak() -> Int {

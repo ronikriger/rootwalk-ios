@@ -12,6 +12,9 @@ final class PlusStore {
     private(set) var product: Product?
     private(set) var isPlus = false
     private(set) var busy = false
+    private(set) var loading = false
+    /// True once the App Store has answered, or failed to.
+    private(set) var triedLoading = false
     var message: String?
 
     @ObservationIgnored private var updates: Task<Void, Never>?
@@ -26,12 +29,11 @@ final class PlusStore {
     }
 
     func load() async {
-        do {
-            product = try await Product.products(for: [PlusStore.productID]).first
-        } catch {
-            message = "Couldn't reach the App Store. Check your connection."
-        }
         await refreshEntitlement()
+        guard product == nil, !loading else { return }
+        loading = true
+        defer { loading = false; triedLoading = true }
+        product = try? await Product.products(for: [PlusStore.productID]).first
     }
 
     func refreshEntitlement() async {

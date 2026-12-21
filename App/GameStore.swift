@@ -27,6 +27,8 @@ final class GameStore {
     private(set) var training = TrainingRun.random()
     private(set) var picking = false
     private(set) var archiveDay: DayKey
+    /// The calendar day on screen. Stored, so the screen updates at midnight.
+    private(set) var realToday: DayKey
     var notice: Notice?
 
     /// Set from the App Store subscription state.
@@ -41,17 +43,30 @@ final class GameStore {
 
     @ObservationIgnored private let fileURL: URL
     @ObservationIgnored let brain: GuardBrain
+    @ObservationIgnored private let clock: () -> DayKey
 
-    init(fileURL: URL? = nil, brain: GuardBrain? = nil) {
+    init(fileURL: URL? = nil, brain: GuardBrain? = nil, clock: @escaping () -> DayKey = { DayKey.today() }) {
         let url = fileURL ?? GameStore.defaultFileURL()
         self.fileURL = url
         self.brain = brain ?? makeGuardBrain()
+        self.clock = clock
         var loaded = Profile()
-        if let data = try? Data(contentsOf: url), let saved = try? JSONDecoder().decode(Profile.self, from: data) {
-            loaded = saved
+        if let data = try? Data(contentsOf: url) {
+            if let saved = try? JSONDecoder().decode(Profile.self, from: data) {
+                loaded = saved
+            } else {
+                // Keep an unreadable save instead of overwriting it.
+                try? data.write(to: url.appendingPathExtension("unreadable"), options: .atomic)
+            }
         }
+        #if !DEBUG
+        // Only the debug test controls can move the day, or move it back.
+        loaded.dayOffset = 0
+        #endif
         profile = loaded
-        archiveDay = DayKey.today().adding(days: loaded.dayOffset - 1)
+        let now = clock()
+        realToday = now
+        archiveDay = now.adding(days: loaded.dayOffset - 1)
     }
 
     nonisolated static func defaultFileURL() -> URL {
@@ -71,7 +86,7 @@ final class GameStore {
 
     // MARK: What the screen reads
 
-    var today: DayKey { DayKey.today().adding(days: profile.dayOffset) }
+    var today: DayKey { realToday.adding(days: profile.dayOffset) }
     var isRealToday: Bool { profile.dayOffset == 0 }
     var record: DayRecord { profile.record(for: today) }
     /// Only the daily vault costs bandwidth and counts for streaks and story.
@@ -132,9 +147,21 @@ final class GameStore {
         return n == 0 ? [] : (1...n).map { RootwalkCore.storyBeat(forCracked: $0) }
     }
 
+    /// Moves to the new day's vault once the date changes. Called at
+    /// midnight, when the app comes back, and before steps are added.
+    func refreshDay() {
+        let now = clock()
+        guard now != realToday else { return }
+        realToday = now
+        guardNotice = nil
+        if mode == .daily { clearTurn() }
+        if mode != .archive { archiveDay = today.adding(days: -1) }
+    }
+
     // MARK: Steps
 
     func syncHealthSteps(_ count: Int) {
+        refreshDay()
         guard isRealToday, count > record.steps else { return }
         updateRecord { $0.syncSteps(count) }
     }
@@ -314,7 +341,7 @@ final class GameStore {
             break
         }
         guard record.bandwidth >= Rules.guardMessageMB else {
-            show(GameError.needBandwidth(mb: Rules.guardMessageMB, steps: (Rules.guardMessageMB - record.bandwidth) * Rules.stepsPerMB), into: \.guardNotice)
+            guardNotice = Self.explain(GameError.needBandwidth(mb: Rules.guardMessageMB, steps: (Rules.guardMessageMB - record.bandwidth) * Rules.stepsPerMB))
             return false
         }
         guardNotice = nil
@@ -431,14 +458,18 @@ final class GameStore {
         }
     }
 
-    private func show(_ error: Error, into keyPath: ReferenceWritableKeyPath<GameStore, Notice?> = \.notice) {
+    private func show(_ error: Error) {
+        if let explained = Self.explain(error) { notice = explained }
+    }
+
+    private static func explain(_ error: Error) -> Notice? {
         switch error as? GameError {
         case let .needBandwidth(mb, steps):
-            self[keyPath: keyPath] = Notice(text: "This needs \(mb) MB. Walk about \(formatCount(steps)) more steps.", tone: .bad)
+            Notice(text: "This needs \(mb) MB. Walk about \(formatCount(steps)) more steps.", tone: .bad)
         case .nothingLeft:
-            self[keyPath: keyPath] = Notice(text: "Nothing left to use that on.")
+            Notice(text: "Nothing left to use that on.")
         case .closed, .invalidGuess, .none:
-            break
+            nil
         }
     }
 
